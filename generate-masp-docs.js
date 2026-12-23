@@ -27,7 +27,7 @@ const positionalArgs = rawArgs.filter((a) => !a.startsWith("-"));
 
 if (positionalArgs.length < 2) {
   console.error(
-    "Usage: generate-masp-docs [-x|--rocxl] [--multi-page] <profile-crate/ro-crate-metadata.json> <profile-text.md> [output.md]"
+    "Usage: generate-masp-docs [-x|--rocxl] [--multi-page] <schema-or-profile-crate/ro-crate-metadata.json> <schema-or-profile-text.md> [output.md]"
   );
   process.exit(1);
 }
@@ -38,9 +38,8 @@ const resolvedProfilePath = path.resolve(profilePath);
 const resolvedTemplatePath = path.resolve(templatePath);
 // Save the output in the same directory as the profile crate
 const profileDir = path.dirname(resolvedProfilePath);
-const outputPath =
-  positionalArgs[2] || path.join(profileDir, "profile-documentation.md");
-const resolvedOutputPath = path.resolve(outputPath);
+const requestedOutputPath = positionalArgs[2];
+let resolvedOutputPath;
 
 // RO-Crate metadata <-> spreadsheet synchronisation - if the crate contains both JSON and
 // XLSX metadata, choose the most recently modified one as the source of truth for
@@ -266,6 +265,38 @@ function headingWithUri(label, id) {
     );
   }
 
+  function entityProperty(crate, entity, property) {
+    if (!entity) return undefined;
+    const expandedProperty = crate.resolveTerm(property) || property;
+    const candidates = [
+      property,
+      expandedProperty,
+      property.startsWith("schema:")
+        ? `http://schema.org/${property.slice("schema:".length)}`
+        : undefined,
+      property.includes(":") ? undefined : `schema:${property}`,
+      property.includes(":") ? undefined : `http://schema.org/${property}`,
+      property.includes(":") ? undefined : `https://schema.org/${property}`,
+      property.startsWith("rdfs:")
+        ? `http://www.w3.org/2000/01/rdf-schema#${property.slice("rdfs:".length)}`
+        : undefined,
+    ].filter(Boolean);
+    const matchedProperty = candidates.find((candidate) =>
+      Object.prototype.hasOwnProperty.call(entity, candidate)
+    );
+    return matchedProperty === undefined ? undefined : entity[matchedProperty];
+  }
+
+  function entityText(crate, entity, property) {
+    const value = entityProperty(crate, entity, property);
+    const first = Array.isArray(value) ? value[0] : value;
+    if (typeof first === "string") return first;
+    if (first && typeof first === "object" && typeof first["@value"] === "string") {
+      return first["@value"];
+    }
+    return undefined;
+  }
+
 function isValidUri(str) {
   // Check if string is a valid HTTP/HTTPS URI or fragment ID
   return str && (str.startsWith('#') || str.match(/^https?:\/\//) || str.match(/^[a-z]+:\/\//));
@@ -282,7 +313,10 @@ function makeTypeLink(typeId, isInternal = false, crate = null) {
       if (crate) {
         const def = getCrateEntity(crate, typeId);
         if (def) {
-          displayLabel = def.name || def["rdfs:label"] || displayLabel;
+          displayLabel =
+            entityText(crate, def, "name") ||
+            entityText(crate, def, "rdfs:label") ||
+            displayLabel;
         }
       }
     } catch (e) {
@@ -317,6 +351,22 @@ try {
   const profileData = fs.readFileSync(resolvedProfilePath, "utf8");
   const profileJson = JSON.parse(profileData);
   const profileCrate = new ROCrate(profileJson, { array: true, link: true });
+  const rootTypes = Array.isArray(profileCrate.rootDataset?.["@type"])
+    ? profileCrate.rootDataset["@type"]
+    : [profileCrate.rootDataset?.["@type"]];
+  const isProfileCrate = rootTypes.some((type) => {
+    if (typeof type !== "string") return false;
+    return type.slice(Math.max(
+      type.lastIndexOf("#"),
+      type.lastIndexOf("/"),
+      type.lastIndexOf(":")
+    ) + 1) === "Profile";
+  });
+  const outputPath = requestedOutputPath || path.join(
+    profileDir,
+    isProfileCrate ? "profile-documentation.md" : "schema-documentation.md"
+  );
+  resolvedOutputPath = path.resolve(outputPath);
 
   const validator = new MaspValidator(profileCrate);
 
@@ -426,11 +476,25 @@ try {
   // Index entities by @type using native RO-Crate methods
   const entitiesByType = {};
   for (let entity of profileCrate.entities()) {
-    for (let type of entity["@type"] || []) {
-      if (!entitiesByType[type]) {
-        entitiesByType[type] = [];
+    const entityTypes = Array.isArray(entity["@type"])
+      ? entity["@type"]
+      : entity["@type"]
+        ? [entity["@type"]]
+        : [];
+    for (let type of entityTypes) {
+      const expandedType = profileCrate.resolveTerm(type) || type;
+      const typeAliases = new Set([type, expandedType, extractLabelFromUri(expandedType)]);
+      if (expandedType === "http://www.w3.org/2000/01/rdf-schema#Class") {
+        typeAliases.add("rdfs:Class");
+      } else if (expandedType === "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property") {
+        typeAliases.add("rdf:Property");
       }
-      entitiesByType[type].push(entity);
+      for (const typeAlias of typeAliases) {
+        if (!entitiesByType[typeAlias]) entitiesByType[typeAlias] = [];
+        if (!entitiesByType[typeAlias].includes(entity)) {
+          entitiesByType[typeAlias].push(entity);
+        }
+      }
     }
   }
 
@@ -606,8 +670,13 @@ try {
 
   (entitiesByType["ItemList"] || []).forEach((list) => {
     const listId = list["@id"];
-    const listName = `Item List: ${list["name"] || listId}`;
-    const listDescription = list["description"] || "";
+    const itemListName = entityText(profileCrate, list, "name") ||
+      entityText(profileCrate, list, "rdfs:label") ||
+      listId;
+    const listName = `Item List: ${itemListName}`;
+    const listDescription = entityText(profileCrate, list, "description") ||
+      entityText(profileCrate, list, "rdfs:comment") ||
+      "";
     const listAnchorId = getAnchorId(listId);
     let listSummary = `### <a id="${listAnchorId}"></a>${clean(
       listName
@@ -615,16 +684,29 @@ try {
     listSummary += `${clean(listDescription)}\n\n`;
 
     // Add items table if there are items in this list
-    const items = Array.isArray(list.itemListElement)
-      ? list.itemListElement
-      : list.itemListElement
-      ? [list.itemListElement]
+    const itemListElements = entityProperty(profileCrate, list, "itemListElement");
+    const items = Array.isArray(itemListElements)
+      ? itemListElements
+      : itemListElements
+      ? [itemListElements]
       : [];
     if (items.length > 0) {
       // Sort items alphabetically by name
       items.sort((a, b) => {
-        const aName = String(a["name"] || a["@id"] || "");
-        const bName = String(b["name"] || b["@id"] || "");
+        const aEntity = a?.["@id"] ? getCrateEntity(profileCrate, a["@id"]) || a : a;
+        const bEntity = b?.["@id"] ? getCrateEntity(profileCrate, b["@id"]) || b : b;
+        const aName = String(entityText(profileCrate, aEntity, "name") ||
+          entityText(profileCrate, aEntity, "rdfs:label") ||
+          (typeof a === "string" ? a : undefined) ||
+          a?.["@value"] ||
+          a?.["@id"] ||
+          "");
+        const bName = String(entityText(profileCrate, bEntity, "name") ||
+          entityText(profileCrate, bEntity, "rdfs:label") ||
+          (typeof b === "string" ? b : undefined) ||
+          b?.["@value"] ||
+          b?.["@id"] ||
+          "");
         return aName.localeCompare(bName);
       });
 
@@ -633,14 +715,22 @@ try {
       listSummary += `<tbody>\n`;
 
       items.forEach((item) => {
+        const itemEntity = item?.["@id"]
+          ? getCrateEntity(profileCrate, item["@id"]) || item
+          : item;
         const itemId = item["@id"];
         const itemAnchorId = getAnchorId(itemId);
-        const itemName = item["name"] || item["rdfs:label"] || itemId;
+        const itemName = entityText(profileCrate, itemEntity, "name") ||
+          entityText(profileCrate, itemEntity, "rdfs:label") ||
+        (typeof item === "string" ? item : undefined) ||
+          item?.["@value"] ||
+          itemId ||
+          "";
         const itemIdCell = itemId
           ? `<a id="${itemAnchorId}" href="${clean(itemId)}" target="_blank" rel="noopener">${clean(itemId)}</a>`
           : "";
         const itemEntityJson = `<pre><code>${escapeHtml(
-          JSON.stringify(item, null, 2)
+          JSON.stringify(itemEntity, null, 2)
         )}</code></pre>`;
         listSummary += `<tr><td>${clean(itemName)}</td><td>${itemIdCell}</td><td>${itemEntityJson}</td></tr>\n`;
       });
@@ -680,28 +770,87 @@ try {
     rootDataEntityId = rootDataEntityClassRule.id;
   }
 
+  const classEntities = entitiesByType["rdfs:Class"] || [];
+  const subclassesByClassId = new Map();
+  for (const classEntity of classEntities) {
+    const parents = Array.isArray(classEntity["rdfs:subClassOf"])
+      ? classEntity["rdfs:subClassOf"]
+      : classEntity["rdfs:subClassOf"]
+        ? [classEntity["rdfs:subClassOf"]]
+        : [];
+    for (const parent of parents) {
+      const parentId = typeof parent === "object" ? parent["@id"] : parent;
+      if (!parentId) continue;
+      if (!subclassesByClassId.has(parentId)) subclassesByClassId.set(parentId, []);
+      subclassesByClassId.get(parentId).push(classEntity);
+    }
+  }
+
   // TODO: Chage this to use validator.rules.classes
-  entitiesByType["rdfs:Class"].forEach((classRule) => {
+  classEntities.forEach((classRule) => {
     const classId = classRule["@id"];
     const classURI = classId;
-    const classLabel = classRule["name"] || classRule["rdfs:label"] || classId;
-    const className = `Class: ${headingWithUri(classLabel, classId)}`;
+    const className = entityText(profileCrate, classRule, "name");
+    const classTerm = entityText(profileCrate, classRule, "rdfs:label");
+    const classLabel = className || classTerm || classId;
+    const classHeading = `Class: ${headingWithUri(classLabel, classId)}`;
     const classAnchorId = getAnchorId(classId);
 
     const classDesc =
-      classRule["description"] || classRule["rdfs:comment"] || "";
+      entityText(profileCrate, classRule, "description") ||
+      entityText(profileCrate, classRule, "rdfs:comment") ||
+      "";
     const specialized = classRule["prov:specializationOf"] || [];
-    var classSummary = `\n### <a id="${classAnchorId}" title="${clean(classId)}"></a> ${clean(className)}\n\n`;
+    var classSummary = `\n### <a id="${classAnchorId}" title="${clean(classId)}"></a> ${clean(classHeading)}\n\n`;
 
     // The heading shows the human-readable name; when that differs from the
     // term itself (e.g. OWL-converted schemas, where lexinfo:Adjective and
     // lexinfo:AdjectivePOS are both "adjective") show the term first.
-    const classTerm = classRule["rdfs:label"];
-    if (classTerm && classRule["name"] && String(classTerm) !== String(classRule["name"])) {
+    if (classTerm && className && String(classTerm) !== String(className)) {
       classSummary += `Term: \`${clean(classTerm)}\`\n\n`;
     }
     classSummary += `${clean(classDesc)}\n\n`;
     classSummary += formatExamples(classRule);
+
+    const parents = Array.isArray(classRule["rdfs:subClassOf"])
+      ? classRule["rdfs:subClassOf"]
+      : classRule["rdfs:subClassOf"]
+        ? [classRule["rdfs:subClassOf"]]
+        : [];
+    if (parents.length > 0) {
+      const parentLinks = parents
+        .map((parent) => {
+          const parentId = typeof parent === "object" ? parent["@id"] : parent;
+          return parentId
+            ? makeTypeLink(parentId, !!getCrateEntity(profileCrate, parentId), profileCrate)
+            : "";
+        })
+        .filter(Boolean);
+      if (parentLinks.length > 0) {
+        classSummary += `**Subclass of:** ${parentLinks.join(", ")}\n\n`;
+      }
+    }
+    const directSubclasses = (subclassesByClassId.get(classId) || [])
+      .slice()
+      .sort((a, b) =>
+        String(
+          entityText(profileCrate, a, "name") ||
+            entityText(profileCrate, a, "rdfs:label") ||
+            a["@id"]
+        ).localeCompare(
+          String(
+            entityText(profileCrate, b, "name") ||
+              entityText(profileCrate, b, "rdfs:label") ||
+              b["@id"]
+          )
+        )
+      );
+    if (directSubclasses.length > 0) {
+      const subclassLinks = directSubclasses.map((subclass) =>
+        makeTypeLink(subclass["@id"], true, profileCrate)
+      );
+      classSummary += `**Subclasses:** ${subclassLinks.join(", ")}\n\n`;
+    }
 
     const min =
       classRule["sh:minCount"] !== undefined
@@ -759,7 +908,9 @@ try {
           if (!ancestorPropRules || ancestorPropRules.length === 0) continue;
           const ancestorEntity = getCrateEntity(profileCrate, ancestorId);
           const ancestorLabel =
-            (ancestorEntity && (ancestorEntity["name"] || ancestorEntity["rdfs:label"])) ||
+            (ancestorEntity &&
+              (entityText(profileCrate, ancestorEntity, "name") ||
+                entityText(profileCrate, ancestorEntity, "rdfs:label"))) ||
             ancestorId.split(/[/#]/).pop() ||
             ancestorId;
           inheritedGroups.push({
