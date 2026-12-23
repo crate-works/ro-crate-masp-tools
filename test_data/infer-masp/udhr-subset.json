@@ -1,0 +1,111 @@
+{
+  "@context": {
+    "@vocab": "http://schema.org/",
+    "ldac": "https://w3id.org/ldac/terms#",
+    "custom": "arcp://name,custom/terms#",
+    "pcdm": "http://pcdm.org/models#"
+  },
+  "@graph": [
+    {
+      "@id": "./",
+      "@type": "Dataset",
+      "name": "UDHR translations"
+    },
+    {
+      "@id": "ro-crate-metadata.json",
+      "@type": "CreativeWork",
+      "about": {
+        "@id": "./"
+      },
+      "conformsTo": {
+        "@id": "https://w3id.org/ro/crate/1.2"
+      }
+    },
+    {
+      "@id": "#UDHR_AncientEgyptian",
+      "@type": "RepositoryObject",
+      "name": "UDHR_AncientEgyptian",
+      "description": "Article 1 translation",
+      "datePublished": "2025-05-28",
+      "pcdm:memberOf": {
+        "@id": "#Afro-Asiatic"
+      },
+      "license": {
+        "@id": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "inLanguage": {
+        "@id": "#AncientEgyptian"
+      },
+      "ldac:subjectLanguage": {
+        "@id": "#AncientEgyptian"
+      },
+      "custom:languageSubFamily": {
+        "@id": "#Egyptian"
+      },
+      "hasPart": {
+        "@id": "Images/UDHR_AncientEgyptian.png"
+      }
+    },
+    {
+      "@id": "#UDHR_Danish",
+      "@type": "RepositoryObject",
+      "name": "UDHR_Danish",
+      "description": "Article 1 translation",
+      "datePublished": "2025-05-28",
+      "pcdm:memberOf": {
+        "@id": "#Indo-European"
+      },
+      "license": {
+        "@id": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "inLanguage": {
+        "@id": "#Danish"
+      },
+      "ldac:subjectLanguage": {
+        "@id": "#Danish"
+      },
+      "custom:languageSubFamily": {
+        "@id": "#Germanic"
+      },
+      "ldac:mainText": {
+        "@id": "Text/UDHR_Danish.txt"
+      },
+      "hasPart": [
+        {
+          "@id": "Text/UDHR_Danish.txt"
+        },
+        {
+          "@id": "Audio/UDHR_Danish.mp3"
+        }
+      ]
+    },
+    {
+      "@id": "#UDHR_English",
+      "@type": "RepositoryObject",
+      "name": "UDHR_English",
+      "description": "Article 1 translation",
+      "datePublished": "2025-05-28",
+      "pcdm:memberOf": {
+        "@id": "#Indo-European"
+      },
+      "license": {
+        "@id": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "inLanguage": {
+        "@id": "#English"
+      },
+      "ldac:subjectLanguage": {
+        "@id": "#English"
+      },
+      "custom:languageSubFamily": {
+        "@id": "#Germanic"
+      },
+      "ldac:mainText": {
+        "@id": "Text/UDHR_English.txt"
+      },
+      "hasPart": {
+        "@id": "Text/UDHR_English.txt"
+      }
+    }
+  ]
+}

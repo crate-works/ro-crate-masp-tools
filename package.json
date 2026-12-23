@@ -14,7 +14,8 @@
     "generate-masp-docs": "./generate-masp-docs.js",
     "generate-mode-file": "./scripts/generate-mode-file.js",
     "mode-to-masp": "./scripts/mode-to-masp.js",
-    "generate-schema-org-crate": "./scripts/generate-schema-org-crate.js"
+    "generate-schema-org-crate": "./scripts/generate-schema-org-crate.js",
+    "infer-masp": "./scripts/infer-masp.js"
   },
   "files": [
     "generate-masp-docs.js",

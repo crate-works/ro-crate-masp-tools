@@ -8,3 +8,5 @@ __pycache__/
 .pytest_cache/
 uv.lock
 ~$*
+inferred-profile-crate/
+inferred-schema-crate/
